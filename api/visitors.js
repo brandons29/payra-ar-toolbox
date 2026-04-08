@@ -13,7 +13,8 @@
 
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
 const GITHUB_TOKEN   = process.env.GH_PAT;
-const GITHUB_REPO    = process.env.GITHUB_REPO || "brandons29/payra-marketing-dashboard";
+const GITHUB_REPO    = process.env.GITHUB_REPO || "brandons29/payra-ar-toolbox";
+const GITHUB_BRANCH  = process.env.GITHUB_BRANCH || "payra-v";
 const FILE_PATH      = "public/visitors.json";
 const GITHUB_API     = `https://api.github.com/repos/${GITHUB_REPO}/contents/${FILE_PATH}`;
 
@@ -47,7 +48,7 @@ async function ghPut(data, sha) {
       message: `chore: update visitor intelligence ${new Date().toISOString()}`,
       content,
       sha: sha || undefined,
-      branch: "master",
+      branch: GITHUB_BRANCH,
     }),
   });
 }

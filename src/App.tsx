@@ -143,7 +143,8 @@ function PagesTable({ data }: { data: Record<string, string>[] }) {
 
 function AdsTable({ data }: { data: any }) {
   if (!data?.length) return <Empty msg="No Google Ads data. Check account ID." />;
-  const sorted = [...data].sort((a: any, b: any) => +(b.metrics?.cost_micros||0) - +(a.metrics?.cost_micros||0));
+  const sorted = [...data].sort((a: any, b: any) =>
+    +(b.cost_micros||b.metrics?.cost_micros||0) - +(a.cost_micros||a.metrics?.cost_micros||0));
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -151,14 +152,25 @@ function AdsTable({ data }: { data: any }) {
           <TH align="left">Campaign</TH><TH>Impr.</TH><TH>Clicks</TH><TH>CTR</TH><TH>Spend</TH><TH>CPC</TH><TH>Conv.</TH>
         </tr></thead>
         <tbody>
-          {sorted.map((r: any, i: number) => (
-            <tr key={i} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors">
-              <td className="py-2.5 px-3 font-medium max-w-[220px] truncate">{r.campaign?.name||"—"}</td>
-              <TD mono>{fmtNum(+(r.metrics?.impressions||0))}</TD><TD mono>{fmtNum(+(r.metrics?.clicks||0))}</TD>
-              <TD mono>{fmtPct(+(r.metrics?.ctr||0))}</TD><TD mono>{fmtCurrency(+(r.metrics?.cost_micros||0))}</TD>
-              <TD mono>{fmtCurrency(+(r.metrics?.average_cpc||0))}</TD><TD mono bold>{+(r.metrics?.conversions||0)}</TD>
-            </tr>
-          ))}
+          {sorted.map((r: any, i: number) => {
+            const name = r.name || r.campaign?.name || "—";
+            const impressions = +(r.impressions ?? r.metrics?.impressions ?? 0);
+            const clicks = +(r.clicks ?? r.metrics?.clicks ?? 0);
+            // ctr: flat format is percentage (2.95), API format is decimal (0.0295)
+            const ctr = r.metrics?.ctr != null ? +r.metrics.ctr : (r.ctr != null ? r.ctr / 100 : 0);
+            const costMicros = +(r.cost_micros ?? r.metrics?.cost_micros ?? 0);
+            // avg_cpc: flat format is dollars, API format is micros
+            const cpcMicros = r.metrics?.average_cpc != null ? +r.metrics.average_cpc : (r.avg_cpc != null ? r.avg_cpc * 1e6 : 0);
+            const conversions = +(r.conversions ?? r.metrics?.conversions ?? 0);
+            return (
+              <tr key={i} className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors">
+                <td className="py-2.5 px-3 font-medium max-w-[220px] truncate">{name}</td>
+                <TD mono>{fmtNum(impressions)}</TD><TD mono>{fmtNum(clicks)}</TD>
+                <TD mono>{fmtPct(ctr)}</TD><TD mono>{fmtCurrency(costMicros)}</TD>
+                <TD mono>{fmtCurrency(cpcMicros)}</TD><TD mono bold>{conversions}</TD>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -282,17 +294,28 @@ function DailyChart({ data }: { data: Record<string, string>[] }) {
 /* ── Ad Spend Breakdown ── */
 function AdSpendBreakdown({ ads, linkedIn, bing, meta, range }: { ads: any; linkedIn: any; bing: any; meta: any; range: string }) {
   const campaigns = Array.isArray(ads) ? ads : [];
-  const hasLinkedIn = linkedIn?.totals?.spend > 0;
-  const hasBing = bing?.totals?.spend > 0;
-  const hasMeta = meta?.totals?.spend > 0;
+  // Support both { totals: { spend } } and flat { total_spend } / { spend } formats
+  const liSpend = linkedIn?.totals?.spend ?? linkedIn?.total_spend ?? 0;
+  const liClicks = linkedIn?.totals?.clicks ?? linkedIn?.total_clicks ?? 0;
+  const liImpr = linkedIn?.totals?.impressions ?? linkedIn?.total_impressions ?? 0;
+  const bingSpend = bing?.totals?.spend ?? 0;
+  const bingClicks = bing?.totals?.clicks ?? 0;
+  const bingImpr = bing?.totals?.impressions ?? 0;
+  const metaSpend = meta?.totals?.spend ?? meta?.spend ?? 0;
+  const metaClicks = meta?.totals?.clicks ?? meta?.clicks ?? 0;
+  const metaImpr = meta?.totals?.impressions ?? meta?.impressions ?? 0;
+  const hasLinkedIn = liSpend > 0;
+  const hasBing = bingSpend > 0;
+  const hasMeta = metaSpend > 0;
   if (!campaigns.length && !hasLinkedIn && !hasBing && !hasMeta) return <Empty msg="No ad spend data" />;
   const byChannel: Record<string, { spend: number; clicks: number }> = {};
   let total = 0;
   let totalClicks = 0;
   for (const r of campaigns) {
-    const ch = r.campaign?.advertising_channel_type || "UNKNOWN";
-    const s = +(r.metrics?.cost_micros||0);
-    const c = +(r.metrics?.clicks||0);
+    // Support both nested (API format) and flat (data.json format)
+    const ch = r.campaign?.advertising_channel_type || "SEARCH";
+    const s = +(r.cost_micros||r.metrics?.cost_micros||0);
+    const c = +(r.clicks||r.metrics?.clicks||0);
     if (!byChannel[ch]) byChannel[ch] = { spend: 0, clicks: 0 };
     byChannel[ch].spend += s; byChannel[ch].clicks += c; total += s; totalClicks += c;
   }
@@ -302,9 +325,9 @@ function AdSpendBreakdown({ ads, linkedIn, bing, meta, range }: { ads: any; link
   // Combine Google + LinkedIn into platform totals
   const platforms: Array<{name: string; spend: number; clicks: number; impressions: number; color: string}> = [];
   if (total > 0) platforms.push({ name: "Google Ads", spend: total / 1e6, clicks: totalClicks, impressions: 0, color: "bg-[#2CC5E7]" });
-  if (linkedIn?.totals?.spend > 0) platforms.push({ name: "LinkedIn Ads", spend: linkedIn.totals.spend, clicks: linkedIn.totals.clicks, impressions: linkedIn.totals.impressions, color: "bg-[#0A66C2]" });
-  if (bing?.totals?.spend > 0) platforms.push({ name: "Bing Ads", spend: bing.totals.spend, clicks: bing.totals.clicks, impressions: bing.totals.impressions, color: "bg-[#00B7C3]" });
-  if (meta?.totals?.spend > 0) platforms.push({ name: "Meta Ads", spend: meta.totals.spend, clicks: meta.totals.clicks, impressions: meta.totals.impressions, color: "bg-[#1877F2]" });
+  if (hasLinkedIn) platforms.push({ name: "LinkedIn Ads", spend: liSpend, clicks: liClicks, impressions: liImpr, color: "bg-[#0A66C2]" });
+  if (hasBing) platforms.push({ name: "Bing Ads", spend: bingSpend, clicks: bingClicks, impressions: bingImpr, color: "bg-[#00B7C3]" });
+  if (hasMeta) platforms.push({ name: "Meta Ads", spend: metaSpend, clicks: metaClicks, impressions: metaImpr, color: "bg-[#1877F2]" });
   const grandTotal = platforms.reduce((s, p) => s + p.spend, 0);
 
   return (
@@ -676,15 +699,16 @@ export default function App() {
   const rangeKey = String(range);
   const rangeData = payload?.data?.[rangeKey] || {};
   const lastMonthName = (payload as any)?.last_month_name || "Last Month";
-  const ga4Channels = rangeData.ga4_channels?.data ? parseGA4(rangeData.ga4_channels.data) : [];
-  const ga4Pages = rangeData.ga4_pages?.data ? parseGA4(rangeData.ga4_pages.data) : [];
-  const ga4Daily = rangeData.ga4_daily?.data ? parseGA4(rangeData.ga4_daily.data) : [];
-  const ga4Events = rangeData.ga4_events?.data ? parseGA4(rangeData.ga4_events.data) : [];
-  const googleAds = rangeData.google_ads?.data;
-  const linkedInAds = rangeData.linkedin_ads?.data;
-  const bingAds = rangeData.bing_ads?.data;
-  const metaAds = rangeData.meta_ads?.data;
-  const searchConsole = rangeData.search_console?.data;
+  // Support both { data: {...}, fetchedAt } wrapper and direct value formats
+  const ga4Channels = rangeData.ga4_channels ? parseGA4(rangeData.ga4_channels?.data ?? rangeData.ga4_channels) : [];
+  const ga4Pages = rangeData.ga4_pages ? parseGA4(rangeData.ga4_pages?.data ?? rangeData.ga4_pages) : [];
+  const ga4Daily = rangeData.ga4_daily ? parseGA4(rangeData.ga4_daily?.data ?? rangeData.ga4_daily) : [];
+  const ga4Events = rangeData.ga4_events ? parseGA4(rangeData.ga4_events?.data ?? rangeData.ga4_events) : [];
+  const googleAds = rangeData.google_ads?.data ?? rangeData.google_ads;
+  const linkedInAds = rangeData.linkedin_ads?.data ?? rangeData.linkedin_ads;
+  const bingAds = rangeData.bing_ads?.data ?? rangeData.bing_ads;
+  const metaAds = rangeData.meta_ads?.data ?? rangeData.meta_ads;
+  const searchConsole = rangeData.search_console?.data ?? rangeData.search_console;
   const hubspotPipeline = (payload as any)?.hubspot_pipeline;
   // Use live visitors from API if available, fall back to seeded data.json visitors
   const staticVisitors: Visitor[] = (payload as any)?.visitors?.data || [];
@@ -694,10 +718,10 @@ export default function App() {
   const totalUsers = ga4Channels.reduce((s, r) => s + (+r.totalUsers||0), 0);
   const totalConversions = ga4Channels.reduce((s, r) => s + (+r.conversions||0), 0);
   const adsArr = Array.isArray(googleAds) ? googleAds : [];
-  const totalGoogleSpend = adsArr.reduce((s: number, r: any) => s + +(r.metrics?.cost_micros||0), 0) / 1e6;
-  const totalLinkedInSpend = linkedInAds?.totals?.spend || 0;
+  const totalGoogleSpend = adsArr.reduce((s: number, r: any) => s + +(r.cost_micros||r.metrics?.cost_micros||0), 0) / 1e6;
+  const totalLinkedInSpend = linkedInAds?.totals?.spend ?? linkedInAds?.total_spend ?? 0;
   const totalBingSpend = bingAds?.totals?.spend || 0;
-  const totalMetaSpend = metaAds?.totals?.spend || 0;
+  const totalMetaSpend = metaAds?.totals?.spend ?? metaAds?.spend ?? 0;
   const totalAdSpend = totalGoogleSpend + totalLinkedInSpend + totalBingSpend + totalMetaSpend;
 
   const rangeLabel = range === "lm" ? lastMonthName : `Last ${RANGE_LABELS[String(range)]}`;
